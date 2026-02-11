@@ -1,0 +1,454 @@
+# =============================================================================
+# Student Record Management System
+# =============================================================================
+# This project is a console-based Python application used to manage
+# student academic records in a university-style system.
+#
+# The system allows the user to:
+# - Add, edit, search, and delete student records
+# - Assign students to majors, each with fixed modules
+# - Store and validate student information (ID, phone number, age, etc.)
+# - Calculate GPA based on module grades using a 4.5 GPA scale
+# - Determine pass/fail status per module and overall performance
+# - Classify students (First Class, 2:1, 2:2, Third, Fail)
+# - Handle new students separately (no grades yet)
+# - Generate statistics such as average GPA and classification counts
+# - Export student reports to a text file
+#
+# The project demonstrates:
+# - Structured programming using functions
+# - Input validation and error handling
+# - Use of lists, dictionaries, and JSON file storage
+# - Clear separation of logic for discussion and assessment purposes
+# =============================================================================
+
+import json
+
+FILENAME = "students.json"
+REPORT_FILE = "report.txt"
+DEFAULT_PASS_THRESHOLD = 50.0  # for module pass/fail for returning students
+GPA_PASS_THRESHOLD = 2.0       # overall GPA required to pass
+
+# ---------------------------
+# MAJOR_MODULES as dictionary
+# ---------------------------
+MAJOR_MODULES_DICT = {
+    "Business": [["Management",30], ["Intro to Business",30], ["Accounting",30], ["Marketing",30]],
+    "Computer Science": [["Programming in Python",30], ["Silicon to C",30], ["Databases",30], ["Software Engineering",30]],
+    "Engineering": [["Math",30], ["Physics",30], ["Mechanics",30], ["Engineering Design",30]]
+}
+
+# ---------------------------
+# Validation helpers
+# ---------------------------
+
+# Pause program execution until user presses Enter
+def pause():
+    input("Press Enter to continue...")
+
+# Validate that a name contains only letters and spaces
+def is_name_valid(name):
+    return name.strip() != "" and name.replace(" ", "").isalpha()
+
+# Prompt user for a valid student name
+def get_valid_name(prompt="Enter student name: "):
+    while True:
+        name = input(prompt).strip()
+        if not is_name_valid(name):
+            print("Name must contain letters and spaces only, and cannot be empty.")
+        else:
+            return name
+
+# Prompt user for a unique 12-digit phone number
+def get_valid_phone(students, prompt="Enter phone number (12 digits): "):
+    while True:
+        p = input(prompt).strip()
+        if not (p.isdigit() and len(p) == 12):
+            print("Phone must be exactly 12 digits (numbers only).")
+            continue
+        if any(s["phone"] == p for s in students):
+            print("This phone number is already used. Enter a unique number.")
+            continue
+        return p
+
+# Prompt user for a valid age between 15 and 100
+def get_valid_age(prompt="Enter age: "):
+    while True:
+        a = input(prompt).strip()
+        if a.isdigit() and 15 <= int(a) <= 100:
+            return int(a)
+        print("Age must be a number between 15 and 100.")
+
+# Prompt user for a valid student ID (unique unless allow_existing=True)
+def get_valid_id(student_list, prompt="Enter student ID: ", allow_existing=False):
+    while True:
+        sid = input(prompt).strip()
+        if not sid.isdigit() or sid == "":
+            print("ID must contain digits only (non-empty).")
+            continue
+        if not allow_existing and any(s["id"] == sid for s in student_list):
+            print("This ID already exists. Choose another.")
+            continue
+        return sid
+
+# Prompt user for gender (M/F)
+def get_valid_gender(prompt="Enter gender (M/F): "):
+    while True:
+        g = input(prompt).strip().upper()
+        if g in ("M", "F"):
+            return g
+        print("Enter 'M' or 'F' for gender.")
+
+# Prompt user for grade between 0 and 100
+def get_valid_grade(prompt="Enter grade (0-100): "):
+    while True:
+        val = input(prompt).strip()
+        try:
+            g = float(val)
+        except:
+            print("Grade must be a number (0-100).")
+            continue
+        if 0 <= g <= 100:
+            return g
+        print("Grade must be between 0 and 100.")
+
+# Prompt user for yes/no confirmation
+def get_yes_no(prompt="Confirm (y/n): "):
+    while True:
+        a = input(prompt).strip().lower()
+        if a in ("y","yes"):
+            return True
+        if a in ("n","no"):
+            return False
+        print("Please type 'y' or 'n'.")
+
+# ---------------------------
+# File load/save (JSON)
+# ---------------------------
+
+# Load all students from JSON file
+def load_from_file(filename=FILENAME):
+    try:
+        with open(filename, "r") as f:
+            return json.load(f)
+    except:
+        return []
+
+# Save all students to JSON file
+def save_to_file(students, filename=FILENAME):
+    try:
+        with open(filename, "w") as f:
+            json.dump(students, f, indent=2)
+    except:
+        print("Error saving file.")
+
+# ---------------------------
+# GPA conversion and classification
+# ---------------------------
+
+# Convert a numeric grade (0-100) to GPA (0-4.5 scale)
+def grade_to_gpa(grade):
+    if grade >= 85:      return 4.5
+    elif grade >= 75:    return 4.0
+    elif grade >= 65:    return 3.5
+    elif grade >= 55:    return 3.0
+    elif grade >= 50:    return 2.5
+    elif grade >= 40:    return 2.0
+    else:                return 0.0
+
+# Return classification string based on GPA
+def classification_gpa(gpa):
+    if gpa >= 4.0: return "First Class Honours"
+    if gpa >= 3.5: return "Upper Second Class (2:1)"
+    if gpa >= 3.0: return "Lower Second Class (2:2)"
+    if gpa >= 2.0: return "Third Class"
+    return "Fail"
+
+# Calculate overall GPA of a student
+def calculate_gpa(student):
+    grades = [grade_to_gpa(m["grade"]) for m in student["modules"]]
+    return sum(grades)/len(grades)
+
+# ---------------------------
+# Core features
+# ---------------------------
+
+# Add a new student (with unique phone and optional grades for returning students)
+def add_student(students):
+    print("\n--- Add Student ---")
+    name = get_valid_name()
+    gender = get_valid_gender()
+    phone = get_valid_phone(students)
+    age = get_valid_age()
+    sid = get_valid_id(students)
+
+    # Major selection by number
+    majors_list = list(MAJOR_MODULES_DICT.keys())
+    print("\nAvailable majors:")
+    for i, m in enumerate(majors_list, 1):
+        print(f" {i}. {m}")
+    while True:
+        try:
+            major_choice = int(input(f"Enter the number of your major (1-{len(majors_list)}): "))
+            if 1 <= major_choice <= len(majors_list):
+                major = majors_list[major_choice - 1]
+                break
+        except:
+            pass
+        print("Invalid choice. Try again.")
+
+    is_returning = get_yes_no("Is this student returning (grades available)? (y/n): ")
+
+    # Add modules and grades
+    modules = []
+    for mname, credit in MAJOR_MODULES_DICT[major]:
+        grade = get_valid_grade(f"Enter grade for '{mname}': ") if is_returning else 0.0
+        modules.append({"name": mname, "grade": grade})
+
+    student = {
+        "name": name,
+        "gender": gender,
+        "phone": phone,
+        "age": age,
+        "id": sid,
+        "major": major,
+        "modules": modules
+    }
+
+    students.append(student)
+    save_to_file(students)
+    print("Student added successfully.")
+
+# List all students with GPA and classification
+def list_students(students):
+    print("\n--- List of Students ---")
+    if not students:
+        print("No students found.")
+        return
+    for i, s in enumerate(students, 1):
+        gpa = calculate_gpa(s)
+        is_new = all(m["grade"] == 0.0 for m in s["modules"])
+        status = "New Student" if is_new else classification_gpa(gpa)
+        print(f"{i}. {s['name']} ({s['id']}) - {s['major']} | GPA: {gpa:.2f} | Class: {status}")
+
+# Print detailed info of one student
+def print_student_detail(student):
+    print("\n--- Student Details ---")
+    print("Name:", student["name"])
+    print("ID:", student["id"])
+    print("Gender:", student["gender"])
+    print("Phone:", student["phone"])
+    print("Age:", student["age"])
+    print("Major:", student["major"])
+    print("Modules & Grades:")
+    for m in student["modules"]:
+        print(f"  {m['name']}: {m['grade']}")
+    gpa = calculate_gpa(student)
+    is_new = all(m["grade"] == 0.0 for m in student["modules"])
+    status = "New Student" if is_new else classification_gpa(gpa)
+    print(f"GPA: {gpa:.2f} | Class: {status}")
+
+# Search for a student by ID and show details
+def search_student(students):
+    sid = input("Enter student ID to search: ").strip()
+    for s in students:
+        if s["id"] == sid:
+            print_student_detail(s)
+            return
+    print("Student not found.")
+
+# Edit student info and grades
+def edit_student(students):
+    sid = input("Enter student ID to edit: ").strip()
+    for s in students:
+        if s["id"] == sid:
+            print("Editing student:", s["name"])
+            s["name"] = get_valid_name(f"Enter name [{s['name']}]: ") or s["name"]
+            s["gender"] = get_valid_gender(f"Enter gender [{s['gender']}]: ") or s["gender"]
+            s["phone"] = get_valid_phone(students) or s["phone"]
+            s["age"] = get_valid_age(f"Enter age [{s['age']}]: ") or s["age"]
+            for m in s["modules"]:
+                m["grade"] = get_valid_grade(f"Enter grade for {m['name']} [{m['grade']}]: ") or m["grade"]
+            save_to_file(students)
+            print("Student updated successfully.")
+            return
+    print("Student not found.")
+
+# Delete a student by ID
+def delete_student(students):
+    sid = input("Enter student ID to delete: ").strip()
+    for i, s in enumerate(students):
+        if s["id"] == sid:
+            if get_yes_no(f"Are you sure you want to delete {s['name']}? (y/n): "):
+                students.pop(i)
+                save_to_file(students)
+                print("Student deleted.")
+            return
+    print("Student not found.")
+
+# Delete all students
+def delete_all_data(students):
+    if get_yes_no("Are you sure you want to delete ALL student data? (y/n): "):
+        students.clear()
+        save_to_file(students)
+        print("All data deleted.")
+
+# Show pass/fail status per module and overall GPA
+def pass_fail_report(students):
+    print("\n--- Pass/Fail Report (Detailed) ---")
+    for s in students:
+        print(f"\nStudent: {s['name']} ({s['id']}) | Major: {s['major']}")
+        is_new = all(m["grade"] == 0.0 for m in s["modules"])
+        threshold = 40 if is_new else DEFAULT_PASS_THRESHOLD
+
+        overall_pass = True
+        for m in s["modules"]:
+            if is_new:
+                module_status = "New Student"
+            else:
+                module_status = "Pass" if m["grade"] >= threshold else "Fail"
+                if module_status == "Fail":
+                    overall_pass = False
+            print(f"  Module: {m['name']} - Grade: {m['grade']} - {module_status}")
+
+        gpa = calculate_gpa(s)
+        overall_status = "New Student" if is_new else ("Pass" if gpa >= GPA_PASS_THRESHOLD else "Fail")
+        classification = "New Student" if is_new else classification_gpa(gpa)
+        print(f"Overall GPA: {gpa:.2f} | Overall Status: {overall_status} | Class: {classification}")
+
+# Count total students
+def count_students(students):
+    print(f"\nTotal students: {len(students)}")
+
+# Show top student per major
+def top_student_per_major(students):
+    print("\n--- Top Student per Major (by GPA) ---")
+    for major in MAJOR_MODULES_DICT:
+        top = None
+        for s in students:
+            if s["major"] != major:
+                continue
+            gpa = calculate_gpa(s)
+            if top is None or gpa > top[1]:
+                top = (s, gpa)
+        if top:
+            status = classification_gpa(top[1])
+            is_new = all(m["grade"] == 0.0 for m in top[0]["modules"])
+            if is_new: status = "New Student"
+            print(f"{major}: {top[0]['name']} | GPA: {top[1]:.2f} | Class: {status}")
+        else:
+            print(f"{major}: No students")
+
+# Statistics: avg GPA, total students, students per classification
+def statistics_report(students):
+    print("\n--- Statistics ---")
+    if not students:
+        print("No students.")
+        return
+
+    total_students = len(students)
+    avg_gpa_sum = 0
+    counted_students = 0
+    class_counts = {
+        "First Class Honours": 0,
+        "Upper Second Class (2:1)": 0,
+        "Lower Second Class (2:2)": 0,
+        "Third Class": 0,
+        "Fail": 0,
+        "New Student": 0
+    }
+
+    for s in students:
+        is_new = all(m["grade"] == 0.0 for m in s["modules"])
+        gpa = calculate_gpa(s)
+        if is_new:
+            class_counts["New Student"] += 1
+        else:
+            counted_students += 1
+            avg_gpa_sum += gpa
+            class_name = classification_gpa(gpa)
+            class_counts[class_name] += 1
+
+    avg_gpa = avg_gpa_sum / counted_students if counted_students else 0
+    print(f"Total students: {total_students}")
+    print(f"Average GPA (graded students only): {avg_gpa:.2f}")
+    print("Students by Classification:")
+    for cls, count in class_counts.items():
+        print(f"  {cls}: {count}")
+
+# Export all students to report.txt
+def export_report(students):
+    try:
+        with open(REPORT_FILE, "w") as f:
+            for s in students:
+                gpa = calculate_gpa(s)
+                is_new = all(m["grade"] == 0.0 for m in s["modules"])
+                overall_status = "New Student" if is_new else ("Pass" if gpa >= GPA_PASS_THRESHOLD else "Fail")
+                classification = "New Student" if is_new else classification_gpa(gpa)
+                f.write(f"{s['name']} ({s['id']}) - {s['major']} | GPA: {gpa:.2f} | Status: {overall_status} | Class: {classification}\n")
+        print(f"Report exported to {REPORT_FILE}")
+    except:
+        print("Error exporting report.")
+
+# ---------------------------
+# Menu
+# ---------------------------
+def display_main_menu():
+    print("\n" + "="*60)
+    print("STUDENT RECORD MANAGEMENT SYSTEM")
+    print("="*60)
+    print("1. Add Student")
+    print("2. List All Students")
+    print("3. Search for Student")
+    print("4. Edit Student")
+    print("5. Delete Student")
+    print("6. Delete All Data")
+    print("7. Pass/Fail Report")
+    print("8. Count Total Students")
+    print("9. Top Student per Major")
+    print("10. Statistics")
+    print("11. Export Report")
+    print("0. Exit")
+    print("="*60)
+
+def main_program():
+    students = load_from_file()
+    while True:
+        display_main_menu()
+        choice = input("Enter choice: ").strip()
+        if choice == "1":
+            add_student(students)
+        elif choice == "2":
+            list_students(students)
+        elif choice == "3":
+            search_student(students)
+        elif choice == "4":
+            edit_student(students)
+        elif choice == "5":
+            delete_student(students)
+        elif choice == "6":
+            delete_all_data(students)
+        elif choice == "7":
+            pass_fail_report(students)
+        elif choice == "8":
+            count_students(students)
+        elif choice == "9":
+            top_student_per_major(students)
+        elif choice == "10":
+            statistics_report(students)
+        elif choice == "11":
+            export_report(students)
+        elif choice == "0":
+            print("Exiting program.")
+            break
+        else:
+            print("Invalid choice.")
+        pause()
+
+# ---------------------------
+# Start program
+# ---------------------------
+if __name__ == "__main__":
+    main_program()
+
+
